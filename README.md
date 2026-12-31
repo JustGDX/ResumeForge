@@ -22,12 +22,13 @@ Choose from multiple professionally designed templates:
 * 💻 **Modern** — Sidebar with contact and skills section (Recommended for tech)
 * 🎓 **Elegant** — Centered serif design (Academic use)
 * 💼 **Compact** — Two-column structure (Experienced professionals)
-* 🎨 **Creative** — Bold accent styling (Design-focused resumes)
+* 📄 **Simple** — Clean white header (Any job application)
 
 Additional functionality:
 
 * Interactive layout selector
 * Smart layout recommendations
+* Multi-page resumes: a prompt recommends a second page when page 1 is full
 * Instant template switching
 
 ---
@@ -37,8 +38,9 @@ Additional functionality:
 #### Colors
 
 * Accent color picker
-* HEX color input
-* Preset color swatches
+* Color wheel with shade slider and hex code (eyedropper icon)
+* Separate header background color, with black or white text picked automatically
+* Preview dot showing the current color
 * Separate text color controls
 
 #### Typography
@@ -114,6 +116,19 @@ Features:
 * Square
 * Hexagon
 
+#### Resume Icons
+
+* Show or hide header (contact) icons and section title icons separately (toolbar: Header icons / Section icons)
+
+#### Profile Photo Size
+
+* Layout default, or a 2 × 2 in ID photo
+
+#### Profile Photo Position
+
+* Left
+* Right (the Modern layout moves its whole sidebar; Elegant stays centered)
+
 Additional support:
 
 * Certification badge upload
@@ -129,7 +144,7 @@ Additional support:
 #### PDF
 
 * One-click export
-* Pixel-perfect A4 output
+* Pixel-perfect A4, Short (8.5 × 11 in) or Long (8.5 × 13 in) output
 
 #### Print
 
@@ -139,7 +154,7 @@ Additional support:
 #### PNG
 
 * High-resolution rendering
-* Fixed dimensions: `794 × 1123`
+* Page dimensions: A4 `794 × 1123`, Short `816 × 1056`, Long `816 × 1248`
 * `2x` rendering scale
 
 Exports preserve:
@@ -318,7 +333,7 @@ downloadPNG()
 
 * HTML-based live preview
 * Offscreen rendering for exports
-* Fixed A4 dimensions
+* Fixed paper dimensions (A4, Short, Long)
 * Zoom using CSS transforms
 * Pixel-perfect rendering
 
