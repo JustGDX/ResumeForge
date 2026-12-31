@@ -2,23 +2,29 @@
 'use strict';
 
 const S = {
-    personal: {fullName:'',jobTitle:'',email:'',phone:'',location:'',linkedin:'',website:'',github:'',photo:null,photoShape:'circle'},
+    personal: {fullName:'',jobTitle:'',email:'',phone:'',location:'',linkedin:'',website:'',github:'',photo:null,photoShape:'circle',photoSide:'left',photoSize:'auto'},
     declaration: {enabled:true,text:'I hereby declare that all information in this curriculum vitae is true and correct to the best of my knowledge and belief.',place:'',signature:null,sigSize:100},
     sections: [],
     settings: {
         layout:'classic',
         accentColor:'#2563eb',
+        headerColor:null,
         fontColor:'#1f2937',
         fonts:{header:'Inter',sectionTitle:'Inter',body:'Inter',contact:'Inter',skills:'Inter',declaration:'Inter'},
-        fontSizes:{header:'medium',sectionTitle:'medium',body:'medium'},
+        fontSizes:{header:'',sectionTitle:'',body:''},
         fontColors:{header:null,sectionTitle:null,body:null,contact:null,skills:null,declaration:null},
         spacing:'normal',
+        multiPage:false,
+        paper:'a4',
+        headerIcons:true,
+        sectionIcons:true,
         theme:'light'
     },
     badge: {target:null,temp:null}
 };
 
 let idc = 0;
+let closeWheel = () => {};
 const uid = () => `u${++idc}_${Date.now()}`;
 const $ = (s, p) => (p || document).querySelector(s);
 const $$ = (s, p) => [...(p || document).querySelectorAll(s)];
@@ -57,8 +63,16 @@ const CFG = {
 };
 
 const secCont = () => $('#secCont');
-const rContent = () => $('#rContent');
 const rPage = () => $('#rPage');
+let applyZoom = () => {};
+// Long is the 8.5 x 13 in bond paper used in the Philippines, not US Legal (8.5 x 14)
+const PAPERS = {
+    a4:{w:794,h:1123,mm:[210,297]},
+    short:{w:816,h:1056,mm:[215.9,279.4]},
+    long:{w:816,h:1248,mm:[215.9,330.2]}
+};
+const paper = () => PAPERS[S.settings.paper] || PAPERS.a4;
+let pageWarned = false;
 
 function init() {
     try {
@@ -73,9 +87,11 @@ function init() {
         bindDeclaration();
         bindPhoto();
         bindPhotoShape();
+        bindPages();
+        bindPdfModal();
         bindSignature();
         bindTheme();
-        bindHexPicker();
+        bindColorPickers();
         bindFontPanel();
         bindDropdown();
         bindModals();
@@ -85,7 +101,6 @@ function init() {
         bindResponsive();
         bindDarkMode();
         bindEditorClicks();
-        applyAccent();
         applyPhotoShape();
         render();
     } catch(e) {
@@ -110,7 +125,7 @@ function bindLayoutChooser() {
     $('#lcConfirm').addEventListener('click', () => {
         overlay.classList.add('hidden');
         render();
-        toast('Layout: ' + S.settings.layout.charAt(0).toUpperCase() + S.settings.layout.slice(1) + ' selected', 'ok');
+        toast('Layout: ' + (S.settings.layout === 'creative' ? 'Simple' : S.settings.layout.charAt(0).toUpperCase() + S.settings.layout.slice(1)) + ' selected', 'ok');
     });
 }
 
@@ -143,15 +158,60 @@ function bindPhoto() {
 }
 
 function bindPhotoShape() {
-    $$('.shape-btn').forEach(b=>{
-        b.addEventListener('click',()=>{
-            $$('.shape-btn').forEach(x=>x.classList.remove('active'));
-            b.classList.add('active');
-            S.personal.photoShape=b.dataset.shape;
-            applyPhotoShape();
-            render();
-        });
+    $$('.shape-btn[data-shape]').forEach(b=>b.addEventListener('click',()=>{
+        S.personal.photoShape=b.dataset.shape;
+        applyPhotoShape();
+        render();
+    }));
+    $$('.shape-btn[data-size]').forEach(b=>b.addEventListener('click',()=>{
+        S.personal.photoSize=b.dataset.size;
+        // A 2x2 ID photo is square; the shape can still be changed afterwards
+        if(b.dataset.size==='2x2'){S.personal.photoShape='square';applyPhotoShape()}
+        render();
+    }));
+    $$('.shape-btn[data-side]').forEach(b=>b.addEventListener('click',()=>{
+        S.personal.photoSide=b.dataset.side;
+        render();
+    }));
+}
+
+function syncControls() {
+    const p=S.personal,centered=S.settings.layout==='elegant';
+    const mark=(b,on)=>{b.classList.toggle('active',on);b.setAttribute('aria-pressed',on)};
+    $$('.shape-btn[data-shape]').forEach(b=>mark(b,b.dataset.shape===p.photoShape));
+    $$('.shape-btn[data-side]').forEach(b=>{mark(b,!centered&&b.dataset.side===p.photoSide);b.disabled=centered});
+    $('#sideHint').hidden=!centered;
+    $$('.shape-btn[data-size]').forEach(b=>mark(b,b.dataset.size===(p.photoSize||'auto')));
+    $('#pgSel').value=S.settings.multiPage?'auto':'one';
+    $('#paperSel').value=S.settings.paper;
+    const st=S.settings;
+    $('#accentDot').style.background=st.accentColor;
+    $('#headerDot').style.background=st.headerColor||(['classic','compact','modern'].includes(st.layout)?st.accentColor:'#ffffff');
+    $('#headerAuto').hidden=!st.headerColor;
+    $$('[data-icons]').forEach(s=>s.value=S.settings[s.dataset.icons]===false?'off':'on');
+}
+
+function bindPages() {
+    const m=$('#pageModal');
+    let back=null;
+    const setMode=on=>{S.settings.multiPage=on;pageWarned=true;render()};
+    const close=()=>{hide(m);if(back)back.focus()};
+    $('#pgSel').addEventListener('change',function(){setMode(this.value==='auto')});
+    $('#paperSel').addEventListener('change',function(){S.settings.paper=this.value;render()});
+    $$('[data-icons]').forEach(s=>s.addEventListener('change',()=>{S.settings[s.dataset.icons]=s.value==='on';render()}));
+    $('#pmX').addEventListener('click',close);
+    $('#pmNo').addEventListener('click',close);
+    $('#pmYes').addEventListener('click',()=>{setMode(true);close();toast('Extra pages turned on','ok')});
+    m.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
+    m.addEventListener('pagefull',()=>{
+        back=document.activeElement;
+        show(m);
+        // Focus the dialog, not a button, so a key press mid-typing cannot answer it
+        $('.modal',m).focus();
     });
+    // Late web fonts and signatures change text height, so page breaks are measured again
+    document.fonts.addEventListener('loadingdone',render);
+    $('#sigImg').addEventListener('load',render);
 }
 
 function applyPhotoShape() {
@@ -188,170 +248,159 @@ function bindTheme() {
         $$('.lc-card').forEach(c=>c.classList.toggle('active',c.dataset.layout===b.dataset.layout));
         render();
     }));
-    // Only accent color swatches now (font colors are handled in Font Settings panel)
-    $$('.sw:not(.fc)').forEach(b=>b.addEventListener('click',()=>{
-        $$('.sw:not(.fc)').forEach(x=>x.classList.remove('active'));
-        b.classList.add('active');
-        S.settings.accentColor=b.dataset.lc;
-        applyAccent();
-        render();
-    }));
     $('#spSel').addEventListener('change',function(){S.settings.spacing=this.value;render()});
 }
 
-function applyAccent() {
+// Set on the resume itself, not on the page, so the app keeps its own colors
+function applyAccent(rc) {
     const a=S.settings.accentColor;
-    const s=document.documentElement.style;
-    s.setProperty('--ac',a);
-    s.setProperty('--acd',darken(a,.15));
-    s.setProperty('--acl',lighten(a,.8));
-    s.setProperty('--acll',lighten(a,.92));
-    s.setProperty('--acr',hexToRgb(a));
-    // Keep --fc as internal default for fallback
-    s.setProperty('--fc', S.settings.fontColor || '#1f2937');
+    rc.style.setProperty('--ac',a);
+    rc.style.setProperty('--acd',darken(a,.15));
+    rc.style.setProperty('--acl',lighten(a,.8));
+    rc.style.setProperty('--acll',lighten(a,.92));
+    rc.style.setProperty('--fc',S.settings.fontColor||'#1f2937');
 }
 
-/* ================= HEX COLOR PICKER (accent only) ================= */
-function positionPopover(wrap, pop) {
-    const rect = wrap.getBoundingClientRect();
-    const popWidth = 260;
-    const popHeight = 150;
-    const viewportW = window.innerWidth;
-    const viewportH = window.innerHeight;
-    let left = rect.right - popWidth;
-    let top = rect.bottom + 8;
-    if (left < 8) left = rect.left;
-    if (left < 8) left = 8;
-    if (left + popWidth > viewportW - 8) left = viewportW - popWidth - 8;
-    if (top + popHeight > viewportH - 8) {
-        top = rect.top - popHeight - 8;
-        if (top < 8) top = 8;
-    }
-    pop.style.top = top + 'px';
-    pop.style.left = left + 'px';
+/* ================= COLOR WHEEL ================= */
+// Wheel angle is the hue, distance from the center is the saturation.
+// Shade runs from black (0) through the wheel color (100) to white (200).
+function wheelToHex(h, s, t) {
+    return '#' + [5, 3, 1].map(n => {
+        const k = (n + h / 60) % 6;
+        const c = 255 * (1 - s * Math.max(0, Math.min(k, 4 - k, 1)));
+        return Math.round(t <= 100 ? c * t / 100 : c + (255 - c) * (t - 100) / 100).toString(16).padStart(2, '0');
+    }).join('');
 }
 
-function bindHexPicker() {
-    $$('.cpk-wrap[data-picker]').forEach(wrap => {
-        wrap.addEventListener('click', e => {
-            if (e.target.closest('.cpk-pop')) return;
-            const type = wrap.dataset.picker;
-            const pop = $('#' + type + 'Pop');
-            if (!pop) return;
-            const isOpen = pop.classList.contains('show');
-            $$('.cpk-pop').forEach(p => p.classList.remove('show'));
-            $$('.cpk-wrap').forEach(w => w.classList.remove('open'));
-            if (!isOpen) {
-                positionPopover(wrap, pop);
-                pop.classList.add('show');
-                wrap.classList.add('open');
-                const currentColor = S.settings.accentColor;
-                const inp = $('#' + type + 'Hex');
-                const pv = $('#' + type + 'Preview');
-                if (inp) inp.value = currentColor.replace('#', '').toUpperCase();
-                if (pv) pv.style.background = currentColor;
-                if (inp) inp.classList.remove('err');
-                setTimeout(() => inp && inp.focus(), 50);
-            }
-        });
-    });
+function hexToWheel(hex) {
+    const [r, g, b] = hexToRgb(hex).split(',').map(Number);
+    const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+    let h = 0;
+    if (d) h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return { h: h * 60, s: max ? d / max : 0, t: max / 2.55 };
+}
 
-    $$('[data-close-picker]').forEach(btn => {
-        btn.addEventListener('click', e => {
-            e.stopPropagation();
-            $$('.cpk-pop').forEach(p => p.classList.remove('show'));
-            $$('.cpk-wrap').forEach(w => w.classList.remove('open'));
-        });
-    });
+function bindColorPickers() {
+    const pop = $('#wheelPop'), wheel = $('#wheel'), shade = $('#wheelShade'), hexIn = $('#wheelHex');
+    let key = null, area = null, opener = null, hsv = { h: 0, s: 0, t: 100 };
 
-    document.addEventListener('click', e => {
-        if (!e.target.closest('.cpk-wrap') && !e.target.closest('.cpk-pop')) {
-            $$('.cpk-pop').forEach(p => p.classList.remove('show'));
-            $$('.cpk-wrap').forEach(w => w.classList.remove('open'));
-        }
-    });
-
-    const reposition = () => {
-        $$('.cpk-wrap.open').forEach(wrap => {
-            const type = wrap.dataset.picker;
-            const pop = $('#' + type + 'Pop');
-            if (pop && pop.classList.contains('show')) positionPopover(wrap, pop);
-        });
+    const paint = hex => {
+        const a = hsv.h * Math.PI / 180;
+        $('#wheelDot').style.left = 50 + 50 * hsv.s * Math.sin(a) + '%';
+        $('#wheelDot').style.top = 50 - 50 * hsv.s * Math.cos(a) + '%';
+        $('#wheelDot').style.background = hex;
+        shade.value = hsv.t;
+        shade.style.background = `linear-gradient(90deg,#000,${wheelToHex(hsv.h, hsv.s, 100)},#fff)`;
+        hexIn.value = hex.slice(1).toUpperCase();
+        hexIn.classList.remove('err');
     };
-    window.addEventListener('scroll', reposition, true);
-    window.addEventListener('resize', reposition);
+    const use = hex => {
+        if (area) { S.settings.fontColors[area] = hex; updateFcSwatches(); }
+        else S.settings[key] = hex;
+        render();
+    };
+    const pick = () => { const hex = wheelToHex(hsv.h, hsv.s, hsv.t); paint(hex); use(hex); };
+    const close = () => {
+        pop.classList.remove('show');
+        $$('[data-color],[data-fcolor-area]').forEach(b => b.classList.remove('open', 'active'));
+        key = area = null;
+    };
+    closeWheel = close;
 
-    const accentInput = $('#accentHex');
-    const accentPreview = $('#accentPreview');
-    if (accentInput && accentPreview) {
-        accentInput.addEventListener('input', function() {
-            let val = this.value.replace(/[^0-9A-Fa-f]/g, '').toUpperCase();
-            this.value = val;
-            if (val.length === 6 || val.length === 3) {
-                this.classList.remove('err');
-                accentPreview.style.background = '#' + val;
-            } else if (val.length === 0) {
-                this.classList.remove('err');
-            } else {
-                this.classList.add('err');
-            }
-        });
-        accentInput.addEventListener('keydown', function(e) {
-            if (e.key === 'Enter') { e.preventDefault(); applyHexColor('accent'); }
-        });
-    }
-
-    $$('[data-apply]').forEach(btn => {
-        btn.addEventListener('click', e => {
-            e.stopPropagation();
-            applyHexColor(btn.dataset.apply);
-        });
+    const drag = e => {
+        const r = wheel.getBoundingClientRect();
+        const x = (e.clientX - r.left) / r.width * 2 - 1, y = (e.clientY - r.top) / r.height * 2 - 1;
+        hsv.h = (Math.atan2(x, -y) * 180 / Math.PI + 360) % 360;
+        hsv.s = Math.min(1, Math.hypot(x, y));
+        // Picking a hue while the shade is black or white would show no change
+        if (hsv.t < 15 || hsv.t > 185) hsv.t = 100;
+        pick();
+    };
+    wheel.addEventListener('pointerdown', e => { wheel.setPointerCapture(e.pointerId); drag(e); });
+    wheel.addEventListener('pointermove', e => { if (wheel.hasPointerCapture(e.pointerId)) drag(e); });
+    shade.addEventListener('input', () => { hsv.t = +shade.value; pick(); });
+    hexIn.addEventListener('input', () => {
+        const v = hexIn.value.replace(/[^0-9a-f]/gi, '');
+        hexIn.value = v.toUpperCase();
+        if (v.length !== 6) { hexIn.classList.toggle('err', v.length > 6); return; }
+        hsv = hexToWheel(v);
+        paint('#' + v.toLowerCase());
+        use('#' + v.toLowerCase());
     });
+
+    const titles = { header: 'Header / Name color', sectionTitle: 'Section titles color', body: 'Body text color', contact: 'Contact info color', skills: 'Skills / Tags color', declaration: 'Declaration color' };
+    $$('[data-color],[data-fcolor-area]').forEach(btn => btn.addEventListener('click', () => {
+        const same = opener === btn && pop.classList.contains('show');
+        close();
+        if (same) return;
+        opener = btn;
+        area = btn.dataset.fcolorArea || null;
+        key = btn.dataset.color || null;
+        btn.classList.add(area ? 'active' : 'open');
+        const hex = area ? S.settings.fontColors[area] || S.settings.fontColor
+            : S.settings[key] || (['classic','compact','modern'].includes(S.settings.layout) ? S.settings.accentColor : '#ffffff');
+        $('#wheelTitle').textContent = area ? titles[area] : key === 'accentColor' ? 'Accent color' : 'Header color';
+        $('#wheelDefault').hidden = !area;
+        hsv = hexToWheel(hex);
+        paint(hex);
+        pop.classList.add('show');
+        const r = btn.getBoundingClientRect();
+        pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + 'px';
+        pop.style.top = Math.max(8, Math.min(r.bottom + 8, innerHeight - pop.offsetHeight - 8)) + 'px';
+        hexIn.focus({ preventScroll: true });
+    }));
+    $('#wheelDefault').addEventListener('click', () => { S.settings.fontColors[area] = null; updateFcSwatches(); close(); render(); });
+    $('#wheelClose').addEventListener('click', close);
+    pop.addEventListener('keydown', e => { if (e.key === 'Escape' || e.key === 'Enter') { close(); opener.focus(); } });
+    document.addEventListener('pointerdown', e => { if (!e.target.closest('#wheelPop,[data-color],[data-fcolor-area]')) close(); });
+    $('#headerAuto').addEventListener('click', () => { S.settings.headerColor = null; close(); render(); });
 }
 
-function applyHexColor(type) {
-    const input = $('#' + type + 'Hex');
-    if (!input) return;
-    let val = input.value.trim().replace(/[^0-9A-Fa-f]/g, '').toUpperCase();
-    if (val.length !== 6 && val.length !== 3) {
-        input.classList.add('err');
-        toast('Invalid hex code', 'err');
-        return;
-    }
-    if (val.length === 3) val = val.split('').map(c => c + c).join('');
-    const hex = '#' + val;
-    // Only accent — font colors handled in Font Settings panel
-    S.settings.accentColor = hex;
-    $$('.sw:not(.fc)').forEach(x => x.classList.remove('active'));
-    applyAccent();
-    render();
-    input.classList.remove('err');
-    $$('.cpk-pop').forEach(p => p.classList.remove('show'));
-    $$('.cpk-wrap').forEach(w => w.classList.remove('open'));
-    toast('Applied ' + hex, 'ok');
+// Black or white header text, whichever reads better on the background
+function textOn(hex) {
+    const [r, g, b] = hexToRgb(hex).split(',').map(v => {
+        const c = v / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.3 ? '#111827' : '#ffffff';
+}
+
+function applyHeaderColor(rc) {
+    const st = S.settings;
+    const bg = st.headerColor || (['classic','compact','modern'].includes(st.layout) ? st.accentColor : null);
+    if (!bg) return;
+    // Without a custom header color, only step in when the accent is too light for white text
+    if (!st.headerColor && textOn(bg) === '#ffffff') return;
+    if (st.headerColor) { rc.classList.add('hbg'); rc.style.setProperty('--hbg', bg); }
+    rc.classList.add('htx');
+    rc.style.setProperty('--htx', textOn(bg));
 }
 
 /* ================= FONT PANEL ================= */
 function bindFontPanel() {
     const p=$('#fontPanel'),o=$('#fontOvl');
     $('#fontOpen').addEventListener('click',()=>{p.classList.add('show');o.classList.add('show');updateFcSwatches()});
-    const cl=()=>{p.classList.remove('show');o.classList.remove('show');hideFcolorPop()};
+    const cl=()=>{p.classList.remove('show');o.classList.remove('show');closeWheel()};
     $('#fontClose').addEventListener('click',cl);
     o.addEventListener('click',cl);
     $$('.fcs').forEach(s=>s.addEventListener('change',()=>{S.settings.fonts[s.dataset.fa]=s.value;render()}));
-    $$('.fcszs').forEach(s=>s.addEventListener('change',()=>{S.settings.fontSizes[s.dataset.sa]=s.value;render()}));
+    $$('.fcszs').forEach(s=>s.addEventListener('change',()=>{
+        const n=parseFloat(s.value);
+        if(n)s.value=Math.min(48,Math.max(6,n));
+        S.settings.fontSizes[s.dataset.sa]=n?+s.value:'';
+        render();
+    }));
     $('#resetFonts').addEventListener('click',()=>{
         const d='Inter';
         S.settings.fonts={header:d,sectionTitle:d,body:d,contact:d,skills:d,declaration:d};
-        S.settings.fontSizes={header:'medium',sectionTitle:'medium',body:'medium'};
+        S.settings.fontSizes={header:'',sectionTitle:'',body:''};
         S.settings.fontColors={header:null,sectionTitle:null,body:null,contact:null,skills:null,declaration:null};
         $$('.fcs').forEach(s=>s.value=d);
-        $$('.fcszs').forEach(s=>s.value='medium');
+        $$('.fcszs').forEach(s=>s.value='');
         updateFcSwatches();
         render();
         toast('Fonts & colors reset','inf');
     });
-    bindFcolorPickers();
 }
 
 function updateFcSwatches() {
@@ -362,139 +411,16 @@ function updateFcSwatches() {
     });
 }
 
-let fcolorActiveArea = null;
-
-function bindFcolorPickers() {
-    $$('.fcolor-btn').forEach(btn => {
-        btn.addEventListener('click', e => {
-            e.stopPropagation();
-            const area = btn.dataset.fcolorArea;
-            openFcolorPop(area, btn);
-        });
-    });
-    $$('.fcp-sw').forEach(sw => {
-        sw.addEventListener('click', e => {
-            e.stopPropagation();
-            const color = sw.dataset.fcp;
-            $('#fcolorHex').value = color.replace('#', '').toUpperCase();
-            $('#fcolorPreview').style.background = color;
-            $$('.fcp-sw').forEach(x => x.classList.remove('active'));
-            sw.classList.add('active');
-            applyFcolor(color);
-        });
-    });
-    const hexInput = $('#fcolorHex');
-    hexInput.addEventListener('input', function() {
-        let val = this.value.replace(/[^0-9A-Fa-f]/g, '').toUpperCase();
-        this.value = val;
-        if (val.length === 6 || val.length === 3) {
-            this.classList.remove('err');
-            let full = val.length === 3 ? val.split('').map(c => c + c).join('') : val;
-            $('#fcolorPreview').style.background = '#' + full;
-        } else if (val.length > 0) {
-            this.classList.add('err');
-        }
-    });
-    hexInput.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter') { e.preventDefault(); applyFcolorFromInput(); }
-    });
-    $('#fcolorApply').addEventListener('click', e => { e.stopPropagation(); applyFcolorFromInput(); });
-    $('#fcolorInherit').addEventListener('click', e => {
-        e.stopPropagation();
-        if (!fcolorActiveArea) return;
-        S.settings.fontColors[fcolorActiveArea] = null;
-        updateFcSwatches();
-        render();
-        hideFcolorPop();
-        toast('Using default color', 'ok');
-    });
-    $('#fcolorClose').addEventListener('click', e => { e.stopPropagation(); hideFcolorPop(); });
-    document.addEventListener('click', e => {
-        if (!e.target.closest('.fcolor-pop') && !e.target.closest('.fcolor-btn')) {
-            hideFcolorPop();
-        }
-    });
-}
-
-function openFcolorPop(area, btn) {
-    const pop = $('#fcolorPop');
-    if (fcolorActiveArea === area && pop.classList.contains('show')) {
-        hideFcolorPop();
-        return;
-    }
-    fcolorActiveArea = area;
-    $$('.fcolor-btn').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    const labels = {
-        header:'Header / Name Color',
-        sectionTitle:'Section Titles Color',
-        body:'Body Text Color',
-        contact:'Contact Info Color',
-        skills:'Skills / Tags Color',
-        declaration:'Declaration Color'
-    };
-    $('#fcolorPopTitle').textContent = labels[area] || 'Color';
-    const currentColor = S.settings.fontColors[area] || S.settings.fontColor || '#1f2937';
-    $('#fcolorHex').value = currentColor.replace('#', '').toUpperCase();
-    $('#fcolorPreview').style.background = currentColor;
-    $('#fcolorHex').classList.remove('err');
-    $$('.fcp-sw').forEach(sw => {
-        sw.classList.toggle('active', sw.dataset.fcp.toLowerCase() === currentColor.toLowerCase());
-    });
-    const rect = btn.getBoundingClientRect();
-    const popWidth = 260;
-    const popHeight = 220;
-    const viewportW = window.innerWidth;
-    const viewportH = window.innerHeight;
-    let left = rect.right - popWidth;
-    let top = rect.bottom + 8;
-    if (left < 8) left = rect.left;
-    if (left < 8) left = 8;
-    if (left + popWidth > viewportW - 8) left = viewportW - popWidth - 8;
-    if (top + popHeight > viewportH - 8) top = rect.top - popHeight - 8;
-    if (top < 8) top = 8;
-    pop.style.top = top + 'px';
-    pop.style.left = left + 'px';
-    pop.classList.add('show');
-    setTimeout(() => $('#fcolorHex').focus(), 50);
-}
-
-function hideFcolorPop() {
-    $('#fcolorPop').classList.remove('show');
-    $$('.fcolor-btn').forEach(b => b.classList.remove('active'));
-    fcolorActiveArea = null;
-}
-
-function applyFcolor(hex) {
-    if (!fcolorActiveArea) return;
-    S.settings.fontColors[fcolorActiveArea] = hex;
-    updateFcSwatches();
-    render();
-    toast('Applied ' + hex, 'ok');
-}
-
-function applyFcolorFromInput() {
-    const input = $('#fcolorHex');
-    let val = input.value.trim().replace(/[^0-9A-Fa-f]/g, '').toUpperCase();
-    if (val.length !== 6 && val.length !== 3) {
-        input.classList.add('err');
-        toast('Invalid hex code', 'err');
-        return;
-    }
-    if (val.length === 3) val = val.split('').map(c => c + c).join('');
-    const hex = '#' + val;
-    applyFcolor(hex);
-    hideFcolorPop();
-}
-
 function bindZoom() {
-    let mode='fit',pct=100;
+    let mode='fit',pct=100,big=false;
     const lbl=$('#zVal');
     const pvBd=$('#pvBd');
     function fit(){
         if(!pvBd)return 100;
-        const sw=pvBd.clientWidth-24,sh=pvBd.clientHeight-24;
-        const pw=794,ph=1123;
+        const sw=pvBd.clientWidth-32,sh=pvBd.clientHeight-32;
+        const {w:pw,h:ph}=paper();
+        // Large preview fills the width (scroll down to read), capped so it never gets blurry-huge
+        if(big)return Math.min(sw/pw,1.3)*100;
         return Math.min(sw/pw,sh/ph)*100;
     }
     function apply(){
@@ -504,8 +430,12 @@ function bindZoom() {
         if(mode==='fit'){s=fit();lbl.textContent='Fit'}
         else{s=pct;lbl.textContent=Math.round(s)+'%'}
         p.style.transform=`scale(${s/100})`;
+        // A transform keeps the unscaled layout size, so trim it from the scroll area
+        p.style.marginBottom=`${p.offsetHeight*(s/100-1)}px`;
+        p.style.marginLeft=p.style.marginRight=`${p.offsetWidth*(s/100-1)/2}px`;
         updatePanCursor();
     }
+    applyZoom=apply;
     function updatePanCursor(){
         // Show grab cursor only when content overflows (i.e., zoomed in)
         if(!pvBd)return;
@@ -513,9 +443,21 @@ function bindZoom() {
         pvBd.style.cursor = hasOverflow ? 'grab' : 'default';
     }
     try{new ResizeObserver(()=>{if(mode==='fit')apply();updatePanCursor()}).observe(pvBd)}catch(e){}
-    $('#zIn').addEventListener('click',()=>{mode='m';pct=Math.min(200,(mode==='fit'?fit():pct)+10);apply()});
-    $('#zOut').addEventListener('click',()=>{mode='m';pct=Math.max(30,(mode==='fit'?fit():pct)-10);apply()});
+    $('#zIn').addEventListener('click',()=>{pct=Math.min(200,(mode==='fit'?fit():pct)+10);mode='m';apply()});
+    $('#zOut').addEventListener('click',()=>{pct=Math.max(30,(mode==='fit'?fit():pct)-10);mode='m';apply()});
     $('#zFit').addEventListener('click',()=>{mode='fit';apply();pvBd.scrollTo({top:0,left:0,behavior:'smooth'})});
+    function setBig(on){
+        big=on;mode='fit';
+        pvBd.closest('.pv').classList.toggle('big',on);
+        const b=$('#zBig');
+        b.setAttribute('aria-pressed',on);
+        b.title=on?'Close preview (Esc)':'Large preview';
+        b.setAttribute('aria-label',b.title);
+        b.querySelector('i').className='fas '+(on?'fa-xmark':'fa-magnifying-glass-plus');
+        apply();pvBd.scrollTo(0,0);
+    }
+    $('#zBig').addEventListener('click',()=>setBig(!big));
+    document.addEventListener('keydown',e=>{if(big&&e.key==='Escape')setBig(false)});
     setTimeout(apply,300);
     window.addEventListener('resize',()=>{if(mode==='fit')apply()});
     
@@ -628,7 +570,7 @@ function bindResponsive() {
         const activeTab = $(`.vtab[data-v="${view}"]`);
         if (activeTab) activeTab.classList.add('active');
         g.classList.remove('ve','vp');
-        g.classList.add(view==='edit'?'ve':'vp');
+        g.classList.add(view==='edit'?'ve':'vp');applyZoom();
         window.scrollTo({top:0, behavior:'smooth'});
     }
     $$('.vtab').forEach(t=>t.addEventListener('click',()=>{
@@ -813,6 +755,8 @@ function bindHeader() {
         Object.assign(S.declaration,l.declaration||{});
         if(S.declaration.sigSize===undefined)S.declaration.sigSize=100;
         if(!S.personal.photoShape)S.personal.photoShape='circle';
+        pageWarned=false;
+        S.settings.headerColor=null;
         S.sections=l.sections||[];
         Object.assign(S.settings,l.settings||{});
         if (!S.settings.fontColors) {
@@ -820,7 +764,7 @@ function bindHeader() {
         }
         Object.keys(S.personal).forEach(k=>{
             const el=$(`[data-p="${k}"]`);
-            if(el&&k!=='photo'&&k!=='photoShape')el.value=S.personal[k]||'';
+            if(el)el.value=S.personal[k]||'';
         });
         $('#declText').value=S.declaration.text||'';
         $('#declPlace').value=S.declaration.place||'';
@@ -829,18 +773,19 @@ function bindHeader() {
         $('#sigSizeVal').textContent=S.declaration.sigSize;
         if(S.personal.photo){$('#pImg').src=S.personal.photo;$('#pE').style.display='none';$('#pF').style.display='';$('#pZone').style.borderStyle='solid'}
         if(S.declaration.signature){$('#sigImg').src=S.declaration.signature;$('#sigE').style.display='none';$('#sigF').style.display='';$('#sigSizeBox').style.display='';$('#sigZone').style.borderStyle='solid'}
-        $$('.shape-btn').forEach(b=>b.classList.toggle('active',b.dataset.shape===S.personal.photoShape));
         applyPhotoShape();
-        restoreUI();applyAccent();
+        restoreUI();
         document.documentElement.dataset.theme=S.settings.theme||'light';
         const ti=$('#themeIcon');if(ti)ti.className=S.settings.theme==='dark'?'fas fa-sun':'fas fa-moon';
         renderEditor();render();toast('Loaded!','ok');
     }catch(e){console.error(e);toast('Load failed','err')}};
     const reset=()=>{
         if(!confirm('Reset everything?'))return;
-        S.personal={fullName:'',jobTitle:'',email:'',phone:'',location:'',linkedin:'',website:'',github:'',photo:null,photoShape:'circle'};
+        S.personal={fullName:'',jobTitle:'',email:'',phone:'',location:'',linkedin:'',website:'',github:'',photo:null,photoShape:'circle',photoSide:'left',photoSize:'auto'};
         S.declaration={enabled:true,text:'I hereby declare that all information in this curriculum vitae is true and correct to the best of my knowledge and belief.',place:'',signature:null,sigSize:100};
         S.sections=[];
+        S.settings.multiPage=false;
+        S.settings.headerColor=null;
         S.settings.fontColors={header:null,sectionTitle:null,body:null,contact:null,skills:null,declaration:null};
         $$('[data-p]').forEach(el=>el.value='');
         $('#declText').value=S.declaration.text;
@@ -849,25 +794,39 @@ function bindHeader() {
         $('#sigSize').value=100;$('#sigSizeVal').textContent=100;
         $('#pE').style.display='';$('#pF').style.display='none';$('#pZone').style.borderStyle='dashed';
         $('#sigE').style.display='';$('#sigF').style.display='none';$('#sigSizeBox').style.display='none';$('#sigZone').style.borderStyle='dashed';
-        $$('.shape-btn').forEach(b=>b.classList.toggle('active',b.dataset.shape==='circle'));
         applyPhotoShape();updateFcSwatches();renderEditor();render();toast('Reset done','inf');
     };
     const pairs=[
         ['saveBtn','saveBtnM',save],
         ['loadBtn','loadBtnM',load],
         ['resetBtn','resetBtnM',reset],
-        ['dlPdf','dlPdfM',downloadPDF],
+        ['dlPdf','dlPdfM',askPDF],
         ['dlPrint','dlPrintM',doPrint],
         ['dlImg','dlImgM',downloadPNG]
     ];
     pairs.forEach(([a,b,fn])=>{const e1=$('#'+a),e2=$('#'+b);if(e1)e1.addEventListener('click',fn);if(e2)e2.addEventListener('click',fn)});
 }
 
+// The PDF button makes a picture of the page, so warn before a job application uses it
+function askPDF() {
+    show($('#pdfModal'));
+    $('#pdfPrint').focus();
+}
+
+function bindPdfModal() {
+    const m=$('#pdfModal');
+    const close=then=>{hide(m);if(then)then()};
+    $('#pdfX').addEventListener('click',()=>close());
+    $('#pdfImg').addEventListener('click',()=>close(downloadPDF));
+    $('#pdfPrint').addEventListener('click',()=>close(doPrint));
+    m.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
+}
+
 function restoreUI() {
     $$('.lpk').forEach(b=>b.classList.toggle('active',b.dataset.layout===S.settings.layout));
     $('#spSel').value=S.settings.spacing;
     Object.entries(S.settings.fonts).forEach(([a,f])=>{const s=$(`.fcs[data-fa="${a}"]`);if(s)s.value=f});
-    Object.entries(S.settings.fontSizes).forEach(([a,sz])=>{const s=$(`.fcszs[data-sa="${a}"]`);if(s)s.value=sz});
+    Object.entries(S.settings.fontSizes).forEach(([a,sz])=>{const s=$(`.fcszs[data-sa="${a}"]`);if(s)s.value=typeof sz==='number'?sz:''});
     if (!S.settings.fontColors) {
         S.settings.fontColors = {header:null,sectionTitle:null,body:null,contact:null,skills:null,declaration:null};
     }
@@ -890,13 +849,96 @@ function buildResumeHTML() {
 }
 
 function render() {
-    const rc=rContent();
-    if(!rc)return;
     const st=S.settings;
-    rc.className=`rcontent layout-${st.layout} spacing-${st.spacing}`;
-    rc.innerHTML=buildResumeHTML();
-    applyFontsToContent(rc);
-    applyPhotoShapeToContent(rc);
+    document.documentElement.style.setProperty('--page-w',paper().w+'px');
+    document.documentElement.style.setProperty('--page-h',paper().h+'px');
+    // Measured outside the preview because the preview is hidden in the mobile edit view
+    const off=document.createElement('div');
+    off.className='roff';
+    off.innerHTML=`<div class="rpage"><div class="rcontent layout-${st.layout} spacing-${st.spacing}${S.personal.photoSide==='right'?' photo-right':''}${S.personal.photoSize==='2x2'?' photo-2x2':''}${st.headerIcons===false?' no-hicons':''}${st.sectionIcons===false?' no-sicons':''}">${buildResumeHTML()}</div></div>`;
+    document.body.appendChild(off);
+    applyAccent($('.rcontent',off));
+    applyHeaderColor($('.rcontent',off));
+    applyFontsToContent(off);
+    applyPhotoShapeToContent(off);
+    const full=$$('.rbd,.rmn,.rsb',off).some(b=>!fits(b));
+    if(full&&st.multiPage)paginate(off);
+    rPage().replaceChildren(...off.children);
+    off.remove();
+    syncControls();
+    applyZoom();
+    const n=rPage().children.length,cutOff=full&&!st.multiPage,info=$('#pgInfo');
+    info.textContent=cutOff?'Page full, text is cut off':`${n} page${n>1?'s':''}`;
+    info.classList.toggle('warn',cutOff);
+    if(!full)pageWarned=false;
+    else if(cutOff&&!pageWarned){pageWarned=true;$('#pageModal').dispatchEvent(new Event('pagefull'))}
+}
+
+/* ================= PAGE BREAKS ================= */
+const fits = b => b.scrollHeight <= b.clientHeight + 1;
+const SPLITTABLE = '.rsc,.ren,.redc,.rtx,.rsg,.rints,.rlgs,.sbs';
+const isText = el => el.matches('.redc,.rtx');
+const hasBody = el => isText(el) ? !!el.textContent.trim() : [...el.children].some(c=>!c.matches('.rst,.sbt,.reh,.ret,.res'));
+
+// Trims el until ok() and returns a same-styled copy holding the remainder
+function splitOff(el, ok) {
+    const rest=el.cloneNode(false);
+    if(isText(el)){
+        const words=el.textContent.split(/(?<=\s)/);
+        let lo=0,hi=words.length;
+        while(lo<hi){
+            const mid=(lo+hi+1)>>1;
+            el.textContent=words.slice(0,mid).join('');
+            if(ok())lo=mid;else hi=mid-1;
+        }
+        el.textContent=words.slice(0,lo).join('');
+        rest.textContent=words.slice(lo).join('');
+        return rest;
+    }
+    while(el.lastElementChild&&!ok())rest.prepend(el.lastElementChild);
+    const edge=rest.firstElementChild;
+    if(edge&&edge.matches(SPLITTABLE)){
+        el.append(edge);
+        const tail=splitOff(edge,ok);
+        if(hasBody(edge))rest.prepend(tail);
+        else{edge.append(...tail.childNodes);rest.prepend(edge)} // never strand a heading
+    }
+    return rest;
+}
+
+function paginate(host) {
+    const letters=()=>host.textContent.replace(/\s/g,'').length,before=letters();
+    for(;;){
+        const page=host.lastElementChild,rc=page.firstElementChild;
+        const main=$('.rbdi,.rbd',rc),box=$('.rmn',rc)||main,side=$('.rsb',rc);
+        const mainOk=()=>fits(box),sideOk=()=>!side||fits(side);
+        if(mainOk()&&sideOk())break;
+        const sideRest=side&&(sideOk()?side.cloneNode(false):splitOff(side,sideOk));
+        let mainRest=main.cloneNode(false),decl=null;
+        if(!mainOk()){
+            decl=main.parentNode.querySelector(':scope > .rdcl');
+            if(decl)decl.remove();
+            mainRest=splitOff(main,mainOk);
+        }
+        // Nothing could be placed on an empty page: one unbreakable item is taller than the paper
+        if(page.previousElementSibling&&!main.children.length&&!(side&&side.children.length)){
+            main.append(...mainRest.children);
+            if(side)side.append(...sideRest.children);
+            if(decl)main.after(decl);
+            break;
+        }
+        const next=page.cloneNode(false),nrc=rc.cloneNode(false);
+        nrc.classList.add('rcont');
+        if(side){
+            const nbox=box.cloneNode(false);
+            nbox.append(mainRest);
+            nrc.append(sideRest,nbox);
+        }else nrc.append(mainRest);
+        if(decl)mainRest.after(decl);
+        next.append(nrc);
+        host.append(next);
+    }
+    console.assert(letters()===before,'Page breaks lost resume text');
 }
 
 function applyPhotoShapeToContent(rc) {
@@ -964,11 +1006,16 @@ function applyFontsToContent(rc) {
         });
     }
     
-    // Sizes
-    const szm={small:.87,medium:1,large:1.13};
-    rc.querySelectorAll('.rn').forEach(e=>{const o=parseFloat(getComputedStyle(e).fontSize);e.style.fontSize=`${o*(szm[fs.header]||1)}px`});
-    rc.querySelectorAll('.rst,.rdclt').forEach(e=>{const o=parseFloat(getComputedStyle(e).fontSize);e.style.fontSize=`${o*(szm[fs.sectionTitle]||1)}px`});
-    rc.querySelectorAll('.rtx,.redc,.ret,.res').forEach(e=>{const o=parseFloat(getComputedStyle(e).fontSize);e.style.fontSize=`${o*(szm[fs.body]||1)}px`});
+    // Sizes. The number is the pixel size of the name, section title or description;
+    // related text scales with it. 'small' and 'large' come from older saved files.
+    [['header','.rn','.rn'],['sectionTitle','.rst','.rst,.rdclt'],['body','.redc,.rtx','.rtx,.redc,.ret,.res']].forEach(([area,ref,all])=>{
+        const el=rc.querySelector(ref),input=$(`.fcszs[data-sa="${area}"]`);
+        if(!el)return;
+        const base=parseFloat(getComputedStyle(el).fontSize),v=fs[area];
+        const k=typeof v==='number'?v/base:({small:.87,large:1.13}[v]||1);
+        input.placeholder=base;
+        if(k!==1)rc.querySelectorAll(all).forEach(e=>e.style.fontSize=`${parseFloat(getComputedStyle(e).fontSize)*k}px`);
+    });
 }
 
 function rCI(p){let h='';if(p.email)h+=`<span><i class="fas fa-envelope"></i> ${esc(p.email)}</span>`;if(p.phone)h+=`<span><i class="fas fa-phone"></i> ${esc(p.phone)}</span>`;if(p.location)h+=`<span><i class="fas fa-map-marker-alt"></i> ${esc(p.location)}</span>`;if(p.linkedin)h+=`<span><i class="fab fa-linkedin"></i> ${esc(p.linkedin)}</span>`;if(p.website)h+=`<span><i class="fas fa-globe"></i> ${esc(p.website)}</span>`;if(p.github)h+=`<span><i class="fab fa-github"></i> ${esc(p.github)}</span>`;return h}
@@ -1037,172 +1084,54 @@ function rDecl(){
     h+=`<div class="rdcf">`;
     h+=`<div class="rdcm">${d.place?esc(d.place):''}</div>`;
     h+=`<div class="rdcs">`;
-    if(d.signature){h+=`<img src="${d.signature}" alt="Signature" style="max-height:${sigSize*0.5}px;max-width:${sigSize*1.5}px">`}
+    if(d.signature){
+        // Explicit size: a fresh <img> has no height yet when page breaks are measured
+        const {naturalWidth:w,naturalHeight:ht}=$('#sigImg'),k=w?Math.min(1,sigSize*1.5/w,sigSize*0.5/ht):0;
+        h+=`<img src="${d.signature}" alt="Signature" style="width:${w*k}px;height:${ht*k}px;max-height:none">`;
+    }
     else{h+=`<div class="sigln" style="width:${sigSize*1.2}px"></div>`}
     h+=`<div class="sign">${esc(p.fullName||'Your Name')}</div>`;
     h+=`</div></div></div>`;
     return h;
 }
 
-/* ================= HELPER: Build offscreen render styles ================= */
-function buildOffscreenStyles(prefix) {
-    const ac = S.settings.accentColor;
-    const acd = darken(ac, .15);
-    const acl = lighten(ac, .8);
-    const acll = lighten(ac, .92);
-    const fc = S.settings.fontColor || '#1f2937';
-    const fcolors = S.settings.fontColors || {};
-    const f = S.settings.fonts;
-    const sectionTitleColor = fcolors.sectionTitle || ac;
-    const sectionTitleBorder = fcolors.sectionTitle || acl;
-    const bodyColor = fcolors.body || fc;
-    const skillsColor = fcolors.skills || ac;
-    const declColor = fcolors.declaration || fc;
-    const contactColor = fcolors.contact || '#6b7280';
-    const headerColor = fcolors.header || fc;
-    
-    let skillsBg = acll, skillsBorder = acl;
-    if (fcolors.skills) {
-        const rgb = fcolors.skills.replace('#','');
-        const r = parseInt(rgb.slice(0,2),16), g = parseInt(rgb.slice(2,4),16), b = parseInt(rgb.slice(4,6),16);
-        skillsBg = `rgba(${r},${g},${b},0.12)`;
-        skillsBorder = fcolors.skills;
+/* ================= EXPORT: one canvas per preview page ================= */
+async function pageCanvases() {
+    const off = document.createElement('div');
+    off.className = 'roff';
+    off.innerHTML = rPage().innerHTML;
+    document.body.appendChild(off);
+    try {
+        await Promise.all($$('img', off).map(img => img.decode().catch(() => {})));
+        await document.fonts.ready;
+        const out = [];
+        for (const pg of $$('.rpage', off)) {
+            out.push(await html2canvas(pg, {
+                scale: 2, useCORS: true, allowTaint: true, logging: false,
+                backgroundColor: '#ffffff', width: paper().w, height: paper().h
+            }));
+        }
+        return out;
+    } finally {
+        off.remove();
     }
-    
-    return `
-    .${prefix} * { box-sizing:border-box; margin:0; padding:0; }
-    .${prefix} { width:794px; height:1123px; background:#fff; font-family:'${f.body}',sans-serif; color:${bodyColor}; }
-    .${prefix} .rcontent { width:100%; height:100%; display:flex; flex-direction:column; font-size:12px; line-height:1.5; }
-    .${prefix} .layout-classic .rh { background:linear-gradient(135deg, ${acd}, ${ac}); color:#fff; padding:38px 46px; display:flex; align-items:center; gap:28px; }
-    .${prefix} .layout-classic .rph { width:95px; height:95px; object-fit:cover; border:2.5px solid rgba(255,255,255,.25); flex-shrink:0; }
-    .${prefix} .layout-classic .rn { font-size:26px; font-weight:800; margin-bottom:2px; color:#fff; font-family:'${f.header}',sans-serif; }
-    .${prefix} .layout-classic .rt { font-size:13px; opacity:.8; margin-bottom:10px; color:#fff; font-family:'${f.header}',sans-serif; }
-    .${prefix} .layout-classic .rct { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:10px; opacity:.85; color:#fff; font-family:'${f.contact}',sans-serif; }
-    .${prefix} .layout-classic .rct span { display:flex; align-items:center; gap:4px; }
-    .${prefix} .layout-classic .rbd { padding:30px 46px; flex:1; overflow:hidden; }
-    .${prefix} .layout-modern { flex-direction:row !important; }
-    .${prefix} .layout-modern .rsb { width:260px; background:linear-gradient(180deg, ${acd}, ${ac}); color:#fff; padding:38px 24px; flex-shrink:0; }
-    .${prefix} .layout-modern .rsb .rph { width:130px; height:130px; object-fit:cover; margin:0 auto 20px; display:block; border:2.5px solid rgba(255,255,255,.2); }
-    .${prefix} .layout-modern .rsb .rn { font-size:18px; font-weight:800; text-align:center; color:#fff; margin-bottom:2px; font-family:'${f.header}',sans-serif; }
-    .${prefix} .layout-modern .rsb .rt { font-size:10px; text-align:center; opacity:.7; color:#fff; margin-bottom:24px; font-family:'${f.header}',sans-serif; }
-    .${prefix} .layout-modern .rsb .sbs { margin-bottom:20px; }
-    .${prefix} .layout-modern .rsb .sbt { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:1.5px; opacity:.6; margin-bottom:10px; padding-bottom:6px; border-bottom:1px solid rgba(255,255,255,.15); color:#fff; font-family:'${f.sectionTitle}',sans-serif; }
-    .${prefix} .layout-modern .rsb .ci { display:flex; align-items:flex-start; gap:6px; font-size:9.5px; margin-bottom:6px; opacity:.9; word-break:break-all; color:#fff; font-family:'${f.contact}',sans-serif; }
-    .${prefix} .layout-modern .rsb .ci i { width:12px; text-align:center; font-size:10px; opacity:.6; margin-top:2px; flex-shrink:0; }
-    .${prefix} .layout-modern .rsb .sbsk { display:inline-block; padding:2px 7px; background:rgba(255,255,255,.15); border-radius:3px; font-size:9px; margin:0 4px 4px 0; color:#fff; font-family:'${f.skills}',sans-serif; }
-    .${prefix} .layout-modern .rsb .sblg { font-size:9.5px; margin-bottom:5px; opacity:.9; color:#fff; }
-    .${prefix} .layout-modern .rmn { flex:1; padding:32px 26px; display:flex; flex-direction:column; overflow:hidden; }
-    .${prefix} .layout-modern .rmn .rbdi { flex:1; }
-    .${prefix} .layout-elegant .rh { text-align:center; padding:40px 60px 20px; border-bottom:2px solid ${ac}; }
-    .${prefix} .layout-elegant .rph { width:100px; height:100px; object-fit:cover; margin:0 auto 14px; display:block; border:2.5px solid ${ac}; }
-    .${prefix} .layout-elegant .rn { font-family:'Playfair Display',serif; font-size:28px; font-weight:700; letter-spacing:1px; margin-bottom:4px; color:${headerColor}; }
-    .${prefix} .layout-elegant .rt { font-size:11px; color:${ac}; font-weight:500; letter-spacing:2px; text-transform:uppercase; margin-bottom:14px; font-family:'${f.header}',sans-serif; }
-    .${prefix} .layout-elegant .rct { display:flex; justify-content:center; flex-wrap:wrap; gap:5px 14px; font-size:9.5px; color:${contactColor}; font-family:'${f.contact}',sans-serif; }
-    .${prefix} .layout-elegant .rct i { color:${contactColor}; }
-    .${prefix} .layout-elegant .rbd { padding:30px 60px; flex:1; overflow:hidden; }
-    .${prefix} .layout-compact .rh { background:${ac}; color:#fff; padding:20px 36px; display:flex; align-items:center; gap:20px; }
-    .${prefix} .layout-compact .rph { width:62px; height:62px; object-fit:cover; border:2px solid rgba(255,255,255,.3); flex-shrink:0; }
-    .${prefix} .layout-compact .rhi { flex:1; }
-    .${prefix} .layout-compact .rn { font-size:19px; font-weight:800; color:#fff; font-family:'${f.header}',sans-serif; }
-    .${prefix} .layout-compact .rt { font-size:10px; opacity:.8; color:#fff; font-family:'${f.header}',sans-serif; }
-    .${prefix} .layout-compact .rct { display:flex; flex-wrap:wrap; gap:5px 10px; font-size:8.5px; opacity:.85; margin-top:3px; color:#fff; font-family:'${f.contact}',sans-serif; }
-    .${prefix} .layout-compact .rct span { display:flex; align-items:center; gap:3px; }
-    .${prefix} .layout-compact .rbd { padding:24px 36px; display:grid; grid-template-columns:1fr 1fr; gap:20px 28px; flex:1; overflow:hidden; }
-    .${prefix} .layout-compact .rsc.fw { grid-column:1/-1; }
-    .${prefix} .layout-creative { position:relative; }
-    .${prefix} .layout-creative::before { content:''; position:absolute; left:0; top:0; bottom:0; width:6px; background:linear-gradient(180deg, ${ac}, ${acd}); }
-    .${prefix} .layout-creative .rh { padding:38px 44px 30px 52px; display:flex; align-items:flex-end; gap:24px; border-bottom:1px solid #e5e7eb; }
-    .${prefix} .layout-creative .rph { width:96px; height:96px; object-fit:cover; box-shadow:0 4px 12px rgba(0,0,0,.15); flex-shrink:0; }
-    .${prefix} .layout-creative .rn { font-size:26px; font-weight:900; margin-bottom:2px; color:${headerColor}; font-family:'${f.header}',sans-serif; }
-    .${prefix} .layout-creative .rt { font-size:12px; color:${ac}; font-weight:600; margin-bottom:10px; font-family:'${f.header}',sans-serif; }
-    .${prefix} .layout-creative .rct { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:10px; color:${contactColor}; font-family:'${f.contact}',sans-serif; }
-    .${prefix} .layout-creative .rct span { display:flex; align-items:center; gap:4px; }
-    .${prefix} .layout-creative .rct i { color:${ac}; }
-    .${prefix} .layout-creative .rbd { padding:28px 44px 30px 52px; flex:1; overflow:hidden; }
-    .${prefix} .rsc { margin-bottom:20px; }
-    .${prefix} .rsc:last-child { margin-bottom:0; }
-    .${prefix} .rst { font-size:11.5px; font-weight:800; color:${sectionTitleColor}; text-transform:uppercase; letter-spacing:1.2px; margin-bottom:8px; padding-bottom:3px; border-bottom:2px solid ${sectionTitleBorder}; display:flex; align-items:center; gap:5px; font-family:'${f.sectionTitle}',sans-serif; }
-    .${prefix} .rst i { font-size:10px; opacity:.6; }
-    .${prefix} .rtx { font-size:10px; color:${bodyColor}; line-height:1.65; white-space:pre-line; opacity:.85; font-family:'${f.body}',sans-serif; }
-    .${prefix} .ren { margin-bottom:14px; }
-    .${prefix} .ren:last-child { margin-bottom:0; }
-    .${prefix} .reh { display:flex; justify-content:space-between; align-items:baseline; gap:6px; margin-bottom:1px; }
-    .${prefix} .ret { font-size:11px; font-weight:700; color:${bodyColor}; font-family:'${f.body}',sans-serif; }
-    .${prefix} .red { font-size:9px; color:#9ca3af; white-space:nowrap; font-weight:500; }
-    .${prefix} .res { font-size:10px; color:${ac}; font-weight:600; margin-bottom:2px; font-family:'${f.body}',sans-serif; }
-    .${prefix} .redc { font-size:9.5px; color:${bodyColor}; line-height:1.55; white-space:pre-line; opacity:.85; font-family:'${f.body}',sans-serif; }
-    .${prefix} .relk { font-size:9px; color:${ac}; text-decoration:none; }
-    .${prefix} .rsg { display:flex; flex-wrap:wrap; gap:5px; }
-    .${prefix} .rsk { padding:2px 8px; background:${skillsBg}; color:${skillsColor}; border-radius:3px; font-size:9.5px; font-weight:600; border:1px solid ${skillsBorder}; font-family:'${f.skills}',sans-serif; }
-    .${prefix} .rcert { display:flex; align-items:center; gap:10px; margin-bottom:11px; }
-    .${prefix} .rcert:last-child { margin-bottom:0; }
-    .${prefix} .rcb { width:42px; height:42px; object-fit:contain; border-radius:3px; background:#fff; border:1px solid #e5e7eb; padding:2px; flex-shrink:0; }
-    .${prefix} .rcn { font-size:10.5px; font-weight:700; color:${bodyColor}; }
-    .${prefix} .rcm { font-size:9px; color:#6b7280; }
-    .${prefix} .rcl { font-size:8.5px; color:${ac}; text-decoration:none; }
-    .${prefix} .rlgs { display:flex; flex-wrap:wrap; gap:6px 22px; }
-    .${prefix} .rln { font-size:10px; font-weight:700; color:${bodyColor}; }
-    .${prefix} .rll { font-size:9px; color:#6b7280; }
-    .${prefix} .rints { display:flex; flex-wrap:wrap; gap:5px; }
-    .${prefix} .rint { padding:2px 9px; background:#f3f4f6; border-radius:100px; font-size:9.5px; color:${skillsColor}; font-weight:500; }
-    .${prefix} .rdcl { margin-top:auto; padding:20px 46px 28px; border-top:1px solid #e5e7eb; }
-    .${prefix} .layout-creative .rdcl { padding-left:52px; }
-    .${prefix} .layout-elegant .rdcl { padding-left:60px; padding-right:60px; }
-    .${prefix} .layout-compact .rdcl { padding:20px 36px 24px; grid-column:1/-1; }
-    .${prefix} .layout-modern .rdcl { padding:20px 26px 24px; }
-    .${prefix} .rdclt { font-size:10.5px; font-weight:800; color:${sectionTitleColor}; text-transform:uppercase; letter-spacing:1.2px; margin-bottom:8px; padding-bottom:3px; border-bottom:2px solid ${sectionTitleBorder}; font-family:'${f.sectionTitle}',sans-serif; }
-    .${prefix} .rdctx { font-size:9.5px; color:${declColor}; line-height:1.65; font-style:italic; margin-bottom:16px; opacity:.85; font-family:'${f.declaration}',sans-serif; }
-    .${prefix} .rdcf { display:flex; justify-content:space-between; align-items:flex-end; gap:14px; }
-    .${prefix} .rdcm { font-size:9px; color:${declColor}; flex-shrink:0; font-family:'${f.declaration}',sans-serif; }
-    .${prefix} .rdcs { text-align:center; flex-shrink:0; }
-    .${prefix} .rdcs img { max-height:60px; object-fit:contain; display:block; margin:0 auto 2px; }
-    .${prefix} .rdcs .sigln { height:1px; background:#9ca3af; margin:0 auto 4px; }
-    .${prefix} .rdcs .sign { font-size:10px; font-weight:700; color:${declColor}; font-family:'${f.declaration}',sans-serif; }`;
 }
 
 /* ================= PDF DOWNLOAD ================= */
 async function downloadPDF() {
     toast('Generating PDF...', 'inf');
-    const st = S.settings;
-    const wrap = document.createElement('div');
-    wrap.style.cssText = 'position:fixed;top:0;left:-99999px;width:794px;height:1123px;background:#fff;z-index:-1;';
-    wrap.className = 'pdfwrap';
-    const styleTag = document.createElement('style');
-    styleTag.textContent = buildOffscreenStyles('pdfwrap');
-    document.head.appendChild(styleTag);
-    wrap.innerHTML = `<div class="rcontent layout-${st.layout} spacing-${st.spacing}">${buildResumeHTML()}</div>`;
-    document.body.appendChild(wrap);
-    const shape = S.personal.photoShape || 'circle';
-    const shapeMap = {circle:'50%',rounded:'12px',square:'0',hex:'0'};
-    wrap.querySelectorAll('.rph').forEach(el => {
-        el.style.borderRadius = shapeMap[shape];
-        if (shape === 'hex') el.style.clipPath = 'polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)';
-    });
-    const imgs = wrap.querySelectorAll('img');
-    await Promise.all([...imgs].map(img => {
-        if (img.complete) return Promise.resolve();
-        return new Promise(res => { img.onload = img.onerror = res; setTimeout(res, 2000); });
-    }));
-    await new Promise(r => setTimeout(r, 300));
     try {
-        const canvas = await html2canvas(wrap, {
-            scale: 2, useCORS: true, allowTaint: true, logging: false,
-            backgroundColor: '#ffffff', width: 794, height: 1123
-        });
-        const imgData = canvas.toDataURL('image/jpeg', 0.95);
         const { jsPDF } = window.jspdf;
-        const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
-        pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297);
+        const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: paper().mm, compress: true });
+        (await pageCanvases()).forEach((c, i) => {
+            if (i) pdf.addPage(paper().mm);
+            pdf.addImage(c.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, ...paper().mm);
+        });
         pdf.save(`${S.personal.fullName || 'Resume'}_Resume.pdf`);
         toast('PDF downloaded!', 'ok');
     } catch(e) {
         console.error('PDF error:', e);
         toast('PDF failed - try Print instead', 'err');
-    } finally {
-        setTimeout(() => {
-            if (wrap.parentNode) wrap.remove();
-            if (styleTag.parentNode) styleTag.remove();
-        }, 1000);
     }
 }
 
@@ -1212,46 +1141,30 @@ function doPrint() {
     const iframe = document.createElement('iframe');
     iframe.style.cssText = 'position:fixed;top:-9999px;left:-9999px;width:0;height:0;border:0;';
     document.body.appendChild(iframe);
-    const stylesheets = [...document.styleSheets].filter(ss => {
-        try { return ss.href && (ss.href.includes('font-awesome') || ss.href.includes('fonts.googleapis')); }
-        catch(e) { return false; }
-    }).map(ss => `<link rel="stylesheet" href="${ss.href}">`).join('');
-    const resumeHTML = buildResumeHTML();
-    const st = S.settings;
-    const printDoc = `<!DOCTYPE html>
+    const stylesheets = $$('link[rel="stylesheet"],link[href*="fonts.googleapis"]').map(l => `<link rel="stylesheet" href="${l.href}">`).join('');
+    const { w, h, mm: [mw, mh] } = paper();
+    const doc = iframe.contentDocument || iframe.contentWindow.document;
+    doc.open();
+    doc.write(`<!DOCTYPE html>
 <html>
 <head>
 <meta charset="UTF-8">
 <title>Resume</title>
 ${stylesheets}
 <style>
-@page { size: A4; margin: 0; }
-* { margin:0; padding:0; box-sizing:border-box; -webkit-print-color-adjust:exact !important; print-color-adjust:exact !important; color-adjust:exact !important; }
-html, body { width:210mm; height:297mm; background:#fff; }
-.rpage { width:210mm; height:297mm; background:#fff; position:relative; overflow:hidden; }
-${buildOffscreenStyles('rpage').replace(/\.rpage {[^}]+}/, '')}
+@page { size: ${mw}mm ${mh}mm; margin: 0; }
+* { -webkit-print-color-adjust:exact !important; print-color-adjust:exact !important; }
+html, body { width:${mw}mm; height:auto; min-height:0; overflow:visible; background:#fff; }
+body { display:block; }
+.rpage { width:${mw}mm; height:${mh}mm; box-shadow:none; margin:0; break-after:page; }
+.rpage:last-child { break-after:auto; }
+.rcontent { width:${w}px; height:${h}px; }
 </style>
 </head>
-<body>
-<div class="rpage">
-<div class="rcontent layout-${st.layout} spacing-${st.spacing}">${resumeHTML}</div>
-</div>
-</body>
-</html>`;
-    const doc = iframe.contentDocument || iframe.contentWindow.document;
-    doc.open();
-    doc.write(printDoc);
+<body>${rPage().innerHTML}</body>
+</html>`);
     doc.close();
-    const shape = S.personal.photoShape || 'circle';
-    const shapeMap = {circle:'50%',rounded:'12px',square:'0',hex:'0'};
-    setTimeout(() => {
-        try {
-            doc.querySelectorAll('.rph').forEach(el => {
-                el.style.borderRadius = shapeMap[shape];
-                if (shape === 'hex') el.style.clipPath = 'polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)';
-            });
-        } catch(e){}
-    }, 100);
+    doc.documentElement.style.cssText = document.documentElement.style.cssText; // accent and photo shape variables
     setTimeout(() => {
         try {
             iframe.contentWindow.focus();
@@ -1270,45 +1183,17 @@ ${buildOffscreenStyles('rpage').replace(/\.rpage {[^}]+}/, '')}
 /* ================= PNG ================= */
 async function downloadPNG() {
     toast('Generating image...', 'inf');
-    const st = S.settings;
-    const wrap = document.createElement('div');
-    wrap.style.cssText = 'position:fixed;top:0;left:-99999px;width:794px;height:1123px;background:#fff;z-index:-1;';
-    wrap.className = 'pngwrap';
-    const styleTag = document.createElement('style');
-    styleTag.textContent = buildOffscreenStyles('pngwrap');
-    document.head.appendChild(styleTag);
-    wrap.innerHTML = `<div class="rcontent layout-${st.layout} spacing-${st.spacing}">${buildResumeHTML()}</div>`;
-    document.body.appendChild(wrap);
-    const shape = S.personal.photoShape || 'circle';
-    const shapeMap = {circle:'50%',rounded:'12px',square:'0',hex:'0'};
-    wrap.querySelectorAll('.rph').forEach(el => {
-        el.style.borderRadius = shapeMap[shape];
-        if (shape === 'hex') el.style.clipPath = 'polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)';
-    });
-    const imgs = wrap.querySelectorAll('img');
-    await Promise.all([...imgs].map(img => {
-        if (img.complete) return Promise.resolve();
-        return new Promise(res => { img.onload = img.onerror = res; setTimeout(res, 2000); });
-    }));
-    await new Promise(r => setTimeout(r, 300));
     try {
-        const canvas = await html2canvas(wrap, {
-            scale: 2, useCORS: true, allowTaint: true, logging: false,
-            backgroundColor: '#ffffff', width: 794, height: 1123
-        });
-        canvas.toBlob(blob => {
-            if (!blob) { toast('PNG failed', 'err'); return; }
-            saveAs(blob, `${S.personal.fullName || 'Resume'}_Resume.png`);
-            toast('Image downloaded!', 'ok');
-        }, 'image/png', 1.0);
+        const pages = await pageCanvases();
+        for (const [i, c] of pages.entries()) {
+            const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+            if (!blob) throw new Error('Empty image');
+            saveAs(blob, `${S.personal.fullName || 'Resume'}_Resume${pages.length > 1 ? `_Page${i + 1}` : ''}.png`);
+        }
+        toast(pages.length > 1 ? `${pages.length} images downloaded!` : 'Image downloaded!', 'ok');
     } catch(e) {
         console.error('PNG error:', e);
         toast('PNG failed', 'err');
-    } finally {
-        setTimeout(() => {
-            if (wrap.parentNode) wrap.remove();
-            if (styleTag.parentNode) styleTag.remove();
-        }, 1000);
     }
 }
 
